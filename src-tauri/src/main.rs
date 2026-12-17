@@ -23,7 +23,7 @@ use tokio::sync::watch;
 
 type Output = (String, mpsc::Sender<Result<u32, String>>);
 struct Receiver {
-    route: Option<(String, String)>,
+    route: Vec<(String, String)>,
     url: String,
     access: Mutex<access::Access>,
     directory: PathBuf,
@@ -31,6 +31,9 @@ struct Receiver {
     output: mpsc::Sender<Output>,
     session: Mutex<Session>,
     generation: watch::Sender<u64>,
+    // Filter bits the PC asks the phone to use: 1 noise, 2 echo, 4 gain.
+    wanted: watch::Sender<u8>,
+    gain: Mutex<f32>,
 }
 #[derive(Default)]
 struct Session {
@@ -39,16 +42,22 @@ struct Session {
     muted: bool,
     rate: u32,
     device: String,
+    filters: Option<u8>,
 }
 type Shared = Arc<Receiver>;
 
 #[tauri::command]
-fn virtual_route(state: tauri::State<Shared>) -> Option<(String, String)> {
+fn virtual_mics(state: tauri::State<Shared>) -> Vec<(String, String)> {
+    #[cfg(windows)]
+    let _ = &state;
+    #[cfg(windows)]
+    return virtual_mic::detect();
+    #[cfg(not(windows))]
     state.route.clone()
 }
 
 #[tauri::command]
-fn status(state: tauri::State<Shared>) -> (String, bool, bool, f32, u32) {
+fn status(state: tauri::State<Shared>) -> (String, bool, bool, f32, u32, Option<u8>, f32) {
     let session = state.session.lock().unwrap();
     let mut audio = state.audio.lock().unwrap();
     (
@@ -57,7 +66,29 @@ fn status(state: tauri::State<Shared>) -> (String, bool, bool, f32, u32) {
         session.muted,
         std::mem::take(&mut audio.peak),
         session.rate,
+        session.filters,
+        *state.gain.lock().unwrap(),
     )
+}
+#[tauri::command]
+fn set_filters(bits: u8, state: tauri::State<Shared>) {
+    state.wanted.send_replace(bits & 7);
+}
+#[tauri::command]
+fn set_gain(value: f32, state: tauri::State<Shared>) {
+    *state.gain.lock().unwrap() = if value.is_finite() {
+        value.clamp(0., 2.)
+    } else {
+        1.
+    };
+}
+#[tauri::command]
+fn open_releases() {
+    let url = "https://github.com/Mailo037/Micdrop/releases";
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(url).spawn();
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 #[tauri::command]
 fn disconnect(state: tauri::State<Shared>) {
@@ -98,6 +129,8 @@ async fn socket(
 }
 async fn receive(mut ws: axum::extract::ws::WebSocket, state: Shared) {
     let mut generation = state.generation.subscribe();
+    let mut wanted = state.wanted.subscribe();
+    wanted.borrow_and_update();
     let Ok(Some(Ok(Message::Text(hello)))) =
         tokio::time::timeout(std::time::Duration::from_secs(5), ws.recv()).await
     else {
@@ -157,13 +190,20 @@ async fn receive(mut ws: axum::extract::ws::WebSocket, state: Shared) {
         loop {
             let msg = tokio::select! {
             _=generation.changed()=>break,
+            Ok(())=wanted.changed()=>{
+                let bits=*wanted.borrow_and_update();
+                if ws.send(Message::Text(format!("filters:{bits}").into())).await.is_err(){break}
+                continue;
+            }
             msg=tokio::time::timeout(std::time::Duration::from_secs(8),ws.recv())=>msg
             };
             match msg {
                 Ok(Some(Ok(Message::Binary(data)))) => {
+                    let gain = *state.gain.lock().unwrap();
                     let mut audio = state.audio.lock().unwrap();
                     for s in data.chunks_exact(2) {
-                        let v = i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.;
+                        let v = i16::from_le_bytes([s[0], s[1]]) as f32 / 32768. * gain;
+                        let v = v.clamp(-1., 1.);
                         audio.peak = audio.peak.max(v.abs());
                         audio.samples.push_back(v);
                     }
@@ -174,7 +214,10 @@ async fn receive(mut ws: axum::extract::ws::WebSocket, state: Shared) {
                     }
                 }
                 Ok(Some(Ok(Message::Text(t)))) => {
-                    if t == "mute" || t == "live" {
+                    if let Some(bits) = t.strip_prefix("filters:") {
+                        state.session.lock().unwrap().filters =
+                            bits.parse::<u8>().ok().map(|b| b & 7);
+                    } else if t == "mute" || t == "live" {
                         state.session.lock().unwrap().muted = t == "mute";
                         *state.audio.lock().unwrap() = Default::default();
                     }
@@ -192,6 +235,7 @@ async fn receive(mut ws: axum::extract::ws::WebSocket, state: Shared) {
     session.peer.clear();
     session.muted = false;
     session.rate = 0;
+    session.filters = None;
 }
 
 macro_rules! asset {
@@ -208,13 +252,15 @@ fn main() {
     #[cfg(target_os = "linux")]
     let mut modules = virtual_mic::Modules::create();
     #[cfg(target_os = "linux")]
-    let route = modules
+    let route: Vec<(String, String)> = modules
         .as_ref()
-        .map(|_| ("pulse".to_owned(), "Micdrop".to_owned()));
+        .map(|_| ("pulse".to_owned(), "Micdrop".to_owned()))
+        .into_iter()
+        .collect();
     #[cfg(windows)]
     let route = virtual_mic::detect();
     #[cfg(not(any(windows, target_os = "linux")))]
-    let route: Option<(String, String)> = None;
+    let route: Vec<(String, String)> = vec![];
     tauri::Builder::default()
         .setup(move |app| {
             let probe = UdpSocket::bind("0.0.0.0:0")?;
@@ -263,11 +309,13 @@ fn main() {
                 audio,
                 output,
                 session: Mutex::new(Session {
-                    device: route.as_ref().map(|r| r.0.clone()).unwrap_or_default(),
+                    device: route.first().map(|r| r.0.clone()).unwrap_or_default(),
                     ..Default::default()
                 }),
                 route,
                 generation: watch::channel(0).0,
+                wanted: watch::channel(0).0,
+                gain: Mutex::new(1.),
             });
             app.manage(state.clone());
             let router = Router::new()
@@ -307,8 +355,11 @@ fn main() {
             access::permissions,
             access::permit,
             updates::check_update,
+            set_filters,
+            set_gain,
+            open_releases,
             updates::install_update,
-            virtual_route,
+            virtual_mics,
             status,
             disconnect,
             choose,

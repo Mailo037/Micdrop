@@ -1,4 +1,8 @@
-export function transmit(token, change, level, options = {}) {
+const bits = (o) =>
+  (o.noiseSuppression ? 1 : 0) |
+  (o.echoCancellation ? 2 : 0) |
+  (o.autoGainControl ? 4 : 0);
+export function transmit(token, change, level, options = {}, remote) {
   let input,
     node,
     denoiser,
@@ -113,10 +117,12 @@ export function transmit(token, change, level, options = {}) {
       );
       socket = new WebSocket("wss://" + location.host + "/audio");
       socket.onopen = () => {
+        // Android browsers also say "Linux", so check the specific names first.
+        const ua = navigator.userAgent;
         const name =
-          navigator.userAgent.match(
-            /iPhone|iPad|Android|Windows|Mac|Linux/,
-          )?.[0] || "Browser";
+          ["iPhone", "iPad", "Android", "Windows", "Mac", "Linux"].find((n) =>
+            ua.includes(n),
+          ) || "Browser";
         socket.send(token + "|" + name);
       };
       socket.onclose = () => stop("Disconnected.");
@@ -130,6 +136,7 @@ export function transmit(token, change, level, options = {}) {
           timeout = setTimeout(() => stop("Approval expired."), 61000);
           return;
         }
+        if (data.startsWith("filters:")) return remote?.(Number(data.slice(8)));
         if (data === "denied")
           return stop("Access denied. Check Devices on your PC.");
         if (data === "busy")
@@ -165,6 +172,7 @@ export function transmit(token, change, level, options = {}) {
             if (socket.readyState === 1) socket.send("ping");
           }, 2000);
           change("live");
+          report(options);
           wake = await navigator.wakeLock?.request("screen").catch(() => null);
           if (closed) wake?.release();
         } catch {
@@ -179,10 +187,14 @@ export function transmit(token, change, level, options = {}) {
       );
     }
   }
+  function report(o) {
+    if (socket?.readyState === 1) socket.send("filters:" + bits(o));
+  }
   start();
   return {
     stop,
     update,
+    report,
     toggle() {
       muted = !muted;
       stream.getAudioTracks()[0].enabled = !muted;

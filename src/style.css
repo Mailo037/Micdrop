@@ -177,7 +177,7 @@ nav {
   background: var(--tint);
   color: var(--accent);
 }
-.group small {
+.group > small {
   padding: 0 var(--b) var(--a);
 }
 .picker {
@@ -208,12 +208,10 @@ nav {
   color: var(--sub);
 }
 .menu {
-  position: absolute;
+  position: fixed;
   z-index: 5;
-  top: calc(100% + var(--a));
-  left: 0;
-  width: 350px;
-  max-height: 220px;
+  width: 320px;
+  max-height: 300px;
   overflow: auto;
   padding: var(--a);
   background: var(--panel);
@@ -257,7 +255,25 @@ nav {
 .secure {
   gap: 6px;
   font-size: var(--xs);
-  padding: 0 var(--b);
+  color: var(--sub);
+  padding: 0 0 0 var(--b);
+}
+.about {
+  margin-left: auto;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  color: var(--sub);
+  position: relative;
+}
+.about:hover:enabled {
+  color: var(--fg);
+}
+.about .dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--accent);
 }
 .receiver {
   min-width: 0;
@@ -688,8 +704,92 @@ li::marker {
 .request {
   margin-bottom: var(--e);
 }
-.updates {
+.voice {
+  width: min(100%, 320px);
+  margin-top: var(--b);
+  text-align: left;
+}
+.volume {
+  display: flex;
+  align-items: center;
   gap: var(--c);
+  min-height: 44px;
+  padding: 6px var(--b);
+  border-radius: var(--r);
+  background: var(--side);
+  font-size: var(--sm);
+}
+.volume span {
+  width: 4ch;
+  text-align: right;
+  color: var(--sub);
+  font-size: var(--xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  margin: 0;
+  appearance: none;
+  background: none;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background:
+    linear-gradient(var(--accent), var(--accent)) 0 / var(--fill) 100% no-repeat,
+    var(--line);
+}
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: var(--round);
+  background: var(--fg);
+}
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+}
+input[type="range"]::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: var(--round);
+  background: var(--fg);
+}
+.about-head {
+  display: flex;
+  align-items: center;
+  gap: var(--c);
+}
+.about-head img {
+  border-radius: var(--r-lg);
+}
+.about-head h2 {
+  padding: 0;
+}
+.update {
+  margin-top: var(--c);
+  font-size: var(--sm);
+}
+.links {
+  display: flex;
+  gap: var(--d);
+  margin-top: var(--b);
+}
+.dialog .action svg {
+  flex: none;
 }
 .address {
   margin-top: var(--b);
@@ -697,4 +797,117 @@ li::marker {
 .phone .pair-code {
   color: var(--accent);
   font-weight: 700;
+}
+
+/* collapsible sidebar */
+.shell {
+  transition: grid-template-columns 0.2s var(--ease);
+}
+.shell.collapsed {
+  grid-template-columns: 48px 1fr;
+}
+aside {
+  overflow: hidden;
+}
+.side-extra {
+  width: calc(var(--sidebar) - 2 * var(--b));
+  flex: none;
+}
+.label,
+.secure {
+  white-space: nowrap;
+}
+.secure .label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.nav {
+  position: relative;
+}
+.nav .pin {
+  position: absolute;
+  top: 6px;
+  left: 24px;
+  background: var(--accent);
+}
+.collapsed .state {
+  justify-content: center;
+  padding-inline: 0;
+}
+.collapsed .secure {
+  justify-content: center;
+  padding: 0;
+}
+.collapsed .about {
+  margin: 0;
+}
+.side-extra {
+  display: flex;
+  flex-direction: column;
+  gap: var(--d);
+}
+.side-toggle {
+  margin-left: calc(-1 * var(--a));
+  margin-right: var(--a);
+}
+.voice .row small {
+  font-weight: 700;
+}
+
+/* where the phone audio goes */
+.pick {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+.pick b,
+.pick small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu .pick {
+  font-weight: 700;
+}
+.menu-title {
+  padding: var(--b) var(--b) var(--a);
+}
+.menu button + .menu-title {
+  margin-top: var(--a);
+  border-top: 1px solid var(--line);
+}
+.menu .get {
+  color: var(--accent);
+}
+.hint {
+  padding: var(--b) var(--b) 0;
+  font-size: var(--xs);
+  line-height: 1.45;
+}
+.hint b {
+  color: var(--accent);
+}
+.into {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--a);
+  font-size: var(--sm);
+  font-weight: 700;
+}
+
+.output span {
+  font-weight: 700;
+}
+.state.muted {
+  color: var(--fg);
+}
+.state.muted .dot {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-tint);
+}
+.state small {
+  margin-top: 1px;
 }

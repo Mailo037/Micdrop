@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { fade, fly } from "svelte/transition";
+  import { fade, fly, slide } from "svelte/transition";
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import QR from "qrcode";
@@ -8,7 +8,8 @@
   import { transmit } from "./send";
   const desktop = isTauri(),
     win = desktop && getCurrentWindow();
-  import { getVersion } from "@tauri-apps/api/app";
+  import { version as pageVersion } from "../package.json";
+  const handheld = (name) => /iPhone|iPad|Android/.test(name);
   let token = "";
   if (!desktop) {
     try {
@@ -26,7 +27,7 @@
   }
   let view = "Connection",
     peers = [],
-    version = "",
+    version = pageVersion,
     latest = "",
     updateState = "",
     checking = false,
@@ -78,8 +79,18 @@
     inputs = [],
     busy = false,
     deviceId = "",
-    route = null;
-  $: virtual = !!route && selected === route[0];
+    mics = [],
+    menuAt = [0, 0];
+  // "CABLE Output (VB-Audio Virtual Cable)" -> ["CABLE Output", "VB-Audio Virtual Cable"]
+  const split = (name) => {
+    const m = /^(.*?)\s*\((.*)\)$/.exec(name);
+    return m ? [m[1], m[2]] : [name, ""];
+  };
+  $: vpair = mics.find((m) => m[0] === selected);
+  $: virtual = !!vpair;
+  $: target = virtual
+    ? split(vpair[1])
+    : [selected ? split(selected)[0] : "System default", "Speakers"];
   $: micName =
     inputs.find((d) => d.deviceId === deviceId)?.label || "Default microphone";
   $: count = Object.values(options).filter(Boolean).length;
@@ -134,6 +145,7 @@
       error = "Could not switch. Try another input or filter.";
     } finally {
       busy = false;
+      if (active) sender?.report(options);
     }
   }
   async function setInput(id) {
@@ -158,14 +170,14 @@
     devices = [],
     selected = "",
     menu = false,
-    help = false,
+    dialog = "",
     info = "",
     copied = false;
   let bars = Array(41).fill(0),
     peak = 0;
   $: live = phase === "live";
   $: active = live || phase === "muted";
-  $: status = live ? "Receiving" : active ? "Paused" : "Waiting for phone";
+  $: status = live ? "Live" : active ? "Muted" : "Waiting for phone";
   function change(next, message = "") {
     phase = next;
     if (next === "live") listInputs();
@@ -175,20 +187,29 @@
     if (active) return sender.toggle();
     if (phase === "starting") return sender.stop();
     if (!token) {
-      help = true;
+      dialog = "help";
       return;
     }
     panel = "";
     change("starting");
-    sender = transmit(token, change, (v) => (peak = Math.max(v, peak)), {
-      deviceId,
-      noiseSuppression: options.noiseSuppression,
-      echoCancellation: options.echoCancellation,
-      autoGainControl: options.autoGainControl,
-    });
+    sender = transmit(
+      token,
+      change,
+      (v) => (peak = Math.max(v, peak)),
+      { deviceId, ...options },
+      async (b) => {
+        await apply({
+          noiseSuppression: !!(b & 1),
+          echoCancellation: !!(b & 2),
+          autoGainControl: !!(b & 4),
+        });
+        sender?.report(options);
+      },
+    );
   }
   async function refresh() {
-    const [link, connected, muted, value, hz] = await invoke("status");
+    const [link, connected, muted, value, hz, bits] = await invoke("status");
+    if (Date.now() > hold) filters = bits;
     if (url !== link) {
       qr = await QR.toDataURL(link, {
         width: 360,
@@ -207,13 +228,13 @@
       if (panel === "inputs" && !busy) listInputs();
     };
     if (desktop) {
-      getVersion().then((v) => (version = v));
       loadPeers();
       check();
-      invoke("virtual_route").then((pair) => {
-        route = pair;
-        selected = pair?.[0] || "";
+      invoke("virtual_mics").then((list) => {
+        mics = list;
+        selected = list[0]?.[0] || "";
       });
+      invoke("status").then((s) => (gain = Math.round(s[6] * 100)));
       refresh();
     } else navigator.mediaDevices?.addEventListener?.("devicechange", updated);
     const peerTimer = desktop ? setInterval(loadPeers, 650) : 0;
@@ -247,7 +268,7 @@
       setTimeout(() => (copied = false), 2000);
     } catch {
       info = url;
-      help = true;
+      dialog = "help";
     }
   }
   async function exportCert() {
@@ -259,8 +280,34 @@
   }
   function openHelp() {
     info = "";
-    help = true;
+    dialog = "help";
     menu = false;
+  }
+  // Voice controls on the PC. Bits: 1 noise, 2 echo, 4 gain.
+  let filters = null,
+    hold = 0,
+    gain = 100,
+    voice = false,
+    collapsed = false;
+  try {
+    collapsed = localStorage.getItem("micdrop.side") === "1";
+  } catch {}
+  function toggleSide() {
+    collapsed = !collapsed;
+    menu = false;
+    try {
+      localStorage.setItem("micdrop.side", collapsed ? "1" : "0");
+    } catch {}
+  }
+  const labelFade = {
+    in: { delay: 120, duration: 150 },
+    out: { duration: 90 },
+  };
+  $: voiceCount = [1, 2, 4].filter((b) => filters & b).length;
+  function toggleFilter(bit) {
+    filters ^= bit;
+    hold = Date.now() + 1500;
+    invoke("set_filters", { bits: filters });
   }
 </script>
 
@@ -270,7 +317,7 @@
   }}
   on:keydown={(e) => {
     if (e.key === "Escape") {
-      help = false;
+      dialog = "";
       panel = "";
       menu = false;
     }
@@ -291,7 +338,22 @@
   </div>
 {/snippet}
 <header data-tauri-drag-region class:bare={!desktop}>
+  {#if desktop}<button
+      class="side-toggle"
+      aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+      title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+      aria-expanded={!collapsed}
+      on:click={toggleSide}
+    >
+      <Icon name="sidebar" size={16} />
+    </button>{/if}
   <strong><img src="/icon.png" alt="" width="20" />Micdrop</strong>
+  {#if !desktop}<button
+      aria-label="About Micdrop"
+      on:click={() => (dialog = "about")}
+    >
+      <Icon name="info" size={16} />
+    </button>{/if}
   <button aria-label="Help" on:click={openHelp}>
     <Icon name="help" size={16} />
   </button>
@@ -308,81 +370,176 @@
   {/if}
 </header>
 {#if desktop}
-  <div class="shell">
+  <div class="shell" class:collapsed>
     <aside>
       <nav aria-label="Main">
-        {#each [["Connection", "qr"], ["Devices", "pc"], ["Updates", "download"]] as [name, icon]}
+        {#each [["Connection", "qr"], ["Devices", "pc"]] as [name, icon]}
           <button
             class="nav"
             class:current={view === name}
             aria-current={view === name ? "page" : undefined}
+            aria-label={name}
+            title={collapsed ? name : undefined}
             on:click={() => {
               view = name;
               menu = false;
               error = "";
             }}
           >
-            <Icon name={icon} size={16} />{name}
-            {#if name === "Devices" && pending.length}<b>
-                {pending.length}
-              </b>{:else if name === "Updates" && latest}<span class="dot"
-              ></span>{/if}
+            <Icon name={icon} size={16} />
+            {#if !collapsed}<span
+                class="label"
+                in:fade={labelFade.in}
+                out:fade={labelFade.out}
+              >
+                {name}
+              </span>{/if}
+            {#if name === "Devices" && pending.length}
+              {#if collapsed}<span
+                  class="dot pin"
+                  transition:fade={{ duration: 150 }}
+                ></span>
+              {:else}<b in:fade={labelFade.in}>{pending.length}</b>{/if}
+            {/if}
           </button>
         {/each}
-        <button class="nav" on:click={openHelp}>
-          <Icon name="book" size={16} />Setup guide
+        <button
+          class="nav"
+          aria-label="Setup guide"
+          title={collapsed ? "Setup guide" : undefined}
+          on:click={openHelp}
+        >
+          <Icon name="book" size={16} />
+          {#if !collapsed}<span
+              class="label"
+              in:fade={labelFade.in}
+              out:fade={labelFade.out}
+            >
+              Setup guide
+            </span>{/if}
         </button>
       </nav>
-      <div class="group">
-        <small>Send to</small>
-        <div class="picker">
-          <button
-            class="output"
-            disabled={active}
-            title={selected || "System default"}
-            on:click={async () => {
-              devices = await invoke("devices");
-              menu = !menu;
-            }}
-          >
-            <Icon name={virtual ? "mic" : "audio"} size={16} /><span>
-              {virtual ? "Virtual mic" : selected || "System default"}
-            </span>
-            {#if !active}<Icon name="down" size={14} />{/if}
-          </button>
-          {#if menu}<div class="menu" transition:fly={move(-4)}>
-              {#each [...(route ? [route[0]] : []), "", ...devices.filter((d) => d !== route?.[0])] as device}
-                <button
-                  title={device || "System default"}
-                  class:chosen={selected === device}
-                  on:click={() => choose(device)}
+      {#if !collapsed}
+        <div class="side-extra" in:fade={labelFade.in} out:fade={labelFade.out}>
+          <div class="group">
+            <small>Phone audio goes into</small>
+            <div class="picker">
+              <button
+                class="output"
+                disabled={active}
+                title={virtual ? vpair[1] : selected || "System default"}
+                on:click={async (e) => {
+                  if (!menu) {
+                    const box = e.currentTarget.getBoundingClientRect();
+                    menuAt = [box.left, box.bottom + 4];
+                    [devices, mics] = await Promise.all([
+                      invoke("devices"),
+                      invoke("virtual_mics"),
+                    ]);
+                  }
+                  menu = !menu;
+                }}
+              >
+                <Icon name={virtual ? "mic" : "audio"} size={16} /><span>
+                  {target[0]}
+                </span>
+                {#if !active}<Icon name="down" size={14} />{/if}
+              </button>
+              {#if menu}<div
+                  class="menu"
+                  style:left={menuAt[0] + "px"}
+                  style:top={menuAt[1] + "px"}
+                  transition:fly={move(-4)}
                 >
-                  <span>
-                    {device === route?.[0]
-                      ? "Virtual mic · " + route[1]
-                      : device || "System default"}
-                  </span>
-                  {#if selected === device}<Icon name="check" size={14} />{/if}
-                </button>
-              {/each}
-            </div>{/if}
+                  <small class="menu-title">
+                    Microphone for Discord and games
+                  </small>
+                  {#each mics as [out, mic]}
+                    <button
+                      title={"Plays into " + out}
+                      class:chosen={selected === out}
+                      on:click={() => choose(out)}
+                    >
+                      <Icon name="mic" size={15} /><span class="pick">
+                        <b>{split(mic)[0]}</b><small>
+                          {split(mic)[1] || "Virtual mic"}
+                        </small>
+                      </span>
+                      {#if selected === out}<Icon name="check" size={14} />{/if}
+                    </button>
+                  {:else}
+                    <button class="get" on:click={openHelp}>
+                      <Icon name="help" size={15} /><span>
+                        No virtual mic found. How to add one
+                      </span>
+                    </button>
+                  {/each}
+                  <small class="menu-title">Speakers, just to listen</small>
+                  {#each ["", ...devices.filter((d) => !mics.some((m) => m[0] === d))] as device}
+                    <button
+                      title={device || "System default"}
+                      class:chosen={selected === device}
+                      on:click={() => choose(device)}
+                    >
+                      <Icon name="audio" size={15} /><span>
+                        {device || "System default"}
+                      </span>
+                      {#if selected === device}<Icon
+                          name="check"
+                          size={14}
+                        />{/if}
+                    </button>
+                  {/each}
+                </div>{/if}
+            </div>
+          </div>
+          <p class="hint">
+            {#if virtual}In Discord or a game, pick <b>{target[0]}</b> as your microphone.
+            {:else}Only you hear it. Pick a microphone above to talk in Discord
+              or games.{/if}
+          </p>
         </div>
-      </div>
-      {#if virtual}<div class="destination">
-          <small>Discord / game input</small><b>{route[1]}</b>
-        </div>
-      {:else if !route}<button class="text" on:click={openHelp}>
-          Virtual mic setup
-        </button>{/if}
-      <div class="state" class:on={live}>
+      {/if}
+      <div
+        class="state"
+        class:on={live}
+        class:muted={phase === "muted"}
+        title={collapsed ? status : undefined}
+      >
         <span class="dot"></span>
-        <span>
-          {status}{#if active && rate}<small>
-              Mono · {rate / 1000} kHz
-            </small>{/if}
-        </span>
+        {#if !collapsed}<span
+            class="label"
+            in:fade={labelFade.in}
+            out:fade={labelFade.out}
+          >
+            {status}{#if active && rate}<small>
+                Mono · {rate / 1000} kHz
+              </small>{/if}
+          </span>{/if}
       </div>
-      <p class="secure"><Icon name="lock" size={13} /> Local and encrypted</p>
+      <div class="secure">
+        {#if !collapsed}<span
+            class="label"
+            in:fade={labelFade.in}
+            out:fade={labelFade.out}
+          >
+            <Icon name="lock" size={13} /> Local and encrypted
+          </span>{/if}
+        <button
+          class="about"
+          aria-label="About Micdrop"
+          title="About Micdrop"
+          on:click={() => {
+            dialog = "about";
+            menu = false;
+          }}
+        >
+          <Icon name="info" size={16} />{#if latest}<span
+              class="dot"
+              transition:fade={{ duration: 150 }}
+            ></span>{/if}
+        </button>
+      </div>
     </aside>
     <main class="receiver">
       {#if view === "Devices"}
@@ -390,7 +547,7 @@
           <h1>Devices</h1>
           {#each peers as [id, name, state]}
             <div class="peer">
-              <Icon name="pc" />
+              <Icon name={handheld(name) ? "phone" : "pc"} />
               <div>
                 <b>{name} · {id.slice(0, 6).toUpperCase()}</b><small>
                   {state}
@@ -415,28 +572,6 @@
             </div>
           {:else}<p>No devices yet.</p>{/each}
         </div>
-      {:else if view === "Updates"}
-        <section class="updates">
-          <img src="/icon.png" alt="" width="56" />
-          <h1>Micdrop {version}</h1>
-          <p aria-live="polite">{updateState}</p>
-          {#if latest}
-            <button
-              class="action allow"
-              disabled={active || installing || checking}
-              on:click={install}
-            >
-              {active ? "Disconnect to install" : "Install and restart"}
-            </button>
-          {/if}
-          <button
-            class="text"
-            disabled={checking || installing}
-            on:click={check}
-          >
-            Check for updates
-          </button>
-        </section>
       {:else}
         {#if pending.length}
           {@const request = pending[0]}
@@ -458,7 +593,61 @@
           <section in:fade={{ duration: 200 }}>
             <div class="badge"><Icon name="wifi" size={14} /> Connected</div>
             <h1>{live ? "Microphone live" : "Muted"}</h1>
+            <p class="into">
+              <Icon name={virtual ? "mic" : "audio"} size={14} />{virtual
+                ? "Into " + target[0]
+                : "On " + target[0]}
+            </p>
             {@render wave(48)}
+            <div class="settings voice">
+              <button
+                class="row"
+                aria-expanded={voice}
+                on:click={() => (voice = !voice)}
+              >
+                <Icon name="sliders" size={16} /><span>Voice</span><small>
+                  {filters === null
+                    ? "Phone"
+                    : voiceCount
+                      ? voiceCount + " on"
+                      : "Off"} · {gain}%
+                </small><Icon name="down" size={16} />
+              </button>
+              {#if voice}
+                <div
+                  class="opts"
+                  role="group"
+                  aria-label="Voice"
+                  transition:slide={{ duration: reduce ? 0 : 180 }}
+                >
+                  {#each optionList as [key, label], i}
+                    <button
+                      class="switch"
+                      class:on={filters & (1 << i)}
+                      role="switch"
+                      aria-checked={!!(filters & (1 << i))}
+                      disabled={filters === null}
+                      on:click={() => toggleFilter(1 << i)}
+                    >
+                      <b>{label}</b><i aria-hidden="true"></i>
+                    </button>
+                  {/each}
+                  <label class="volume">
+                    <b>Volume</b>
+                    <input
+                      type="range"
+                      min="0"
+                      max="200"
+                      step="5"
+                      style:--fill={gain / 2 + "%"}
+                      bind:value={gain}
+                      on:input={() => invoke("set_gain", { value: gain / 100 })}
+                    />
+                    <span>{gain}%</span>
+                  </label>
+                </div>
+              {/if}
+            </div>
             <button class="action" on:click={() => invoke("disconnect")}>
               Disconnect
             </button>
@@ -547,7 +736,10 @@
           />
         </button>
         {#if panel === "inputs"}
-          <div class="choices">
+          <div
+            class="choices"
+            transition:slide={{ duration: reduce ? 0 : 180 }}
+          >
             {#each [{ deviceId: "", label: "Default microphone" }, ...inputs] as d, i}
               <button
                 class="row"
@@ -578,7 +770,12 @@
           </small><Icon name="down" size={16} />
         </button>
         {#if panel === "filters"}
-          <div class="opts" role="group" aria-label="Audio filters">
+          <div
+            class="opts"
+            role="group"
+            aria-label="Audio filters"
+            transition:slide={{ duration: reduce ? 0 : 180 }}
+          >
             {#each optionList as [key, label]}
               <button
                 class="switch"
@@ -601,52 +798,93 @@
     <footer><Icon name="lock" size={13} /> Local and encrypted</footer>
   </main>
 {/if}
-{#if help}
+{#if dialog}
   <div
     class="overlay"
     transition:fade={{ duration: 160 }}
-    on:click|self={() => (help = false)}
+    on:click|self={() => (dialog = "")}
     role="presentation"
   >
     <div
       class="dialog"
       role="dialog"
       aria-modal="true"
-      aria-label="Setup"
+      aria-label={dialog === "about" ? "About" : "Setup"}
       transition:fly={move(8)}
     >
-      <button class="x" aria-label="Back" on:click={() => (help = false)}>
+      <button class="x" aria-label="Back" on:click={() => (dialog = "")}>
         <Icon name="close" size={16} />
       </button>
-      <h2>Setup</h2>
-      {#if desktop}<p class="info">
-          {route
-            ? "Discord / game input: " + route[1]
-            : navigator.userAgent.includes("Windows")
-              ? "Install VB-CABLE and restart Micdrop."
-              : "Enable PulseAudio or PipeWire-Pulse, pactl and the ALSA pulse plugin. Restart Micdrop."}
-        </p>{/if}
-      <ol>
-        <li>
-          Connect both devices to your home network. Export the certificate on
-          your PC and transfer it securely to your phone.
-        </li>
-        <li>
-          On iPhone, open the file and install the downloaded profile in
-          Settings. Go to General → About → Certificate Trust Settings and trust
-          only your own Micdrop certificate.
-        </li>
-        <li>
-          Scan the code, allow microphone access and confirm the matching code
-          on your PC. Bookmark the page.
-        </li>
-      </ol>
-      {#if desktop}<button class="action" on:click={exportCert}>
-          Export certificate
-        </button>{/if}
-      {#if info}<p class="info" transition:fade={{ duration: 150 }}>
-          {info}
-        </p>{/if}
+      {#if dialog === "about"}
+        <div class="about-head">
+          <img src="/icon.png" alt="" width="48" />
+          <div>
+            <h2>Micdrop</h2>
+            <small>Version {version}</small>
+          </div>
+        </div>
+        <p class="info">
+          {desktop
+            ? "Use your phone as a microphone for this PC. The phone opens a web page served by this app on your home network. The sound plays into a virtual mic, so Discord and games can use it."
+            : "Micdrop sends this phone's microphone to your PC over your home network. Nothing goes to the internet and nothing is recorded."}
+        </p>
+        {#if desktop}
+          <p class="update" aria-live="polite">{updateState}</p>
+          {#if latest}
+            <button
+              class="action"
+              disabled={active || installing || checking}
+              on:click={install}
+            >
+              <Icon name="download" size={16} />{active
+                ? "Disconnect to install"
+                : "Install " + latest + " and restart"}
+            </button>
+          {/if}
+          <div class="links">
+            <button
+              class="text"
+              disabled={checking || installing}
+              on:click={check}
+            >
+              Check for updates
+            </button>
+            <button class="text" on:click={() => invoke("open_releases")}>
+              Downloads
+            </button>
+          </div>
+        {/if}
+      {:else}
+        <h2>Setup</h2>
+        {#if desktop}<p class="info">
+            {virtual
+              ? "Microphone for Discord and games: " + target[0]
+              : navigator.userAgent.includes("Windows")
+                ? "Install VB-CABLE and restart Micdrop."
+                : "Enable PulseAudio or PipeWire-Pulse, pactl and the ALSA pulse plugin. Restart Micdrop."}
+          </p>{/if}
+        <ol>
+          <li>
+            Connect both devices to your home network. Export the certificate on
+            your PC and transfer it securely to your phone.
+          </li>
+          <li>
+            On iPhone, open the file and install the downloaded profile in
+            Settings. Go to General → About → Certificate Trust Settings and
+            trust only your own Micdrop certificate.
+          </li>
+          <li>
+            Scan the code, allow microphone access and confirm the matching code
+            on your PC. Bookmark the page.
+          </li>
+        </ol>
+        {#if desktop}<button class="action" on:click={exportCert}>
+            Export certificate
+          </button>{/if}
+        {#if info}<p class="info" transition:fade={{ duration: 150 }}>
+            {info}
+          </p>{/if}
+      {/if}
     </div>
   </div>
 {/if}

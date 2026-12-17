@@ -1,20 +1,30 @@
-// Pair a playback endpoint with the recording endpoint exposed to games.
+// Pair each playback endpoint of a virtual cable with the recording endpoint
+// that apps such as Discord see as a microphone. Works for VB-CABLE (A/B),
+// VoiceMeeter inputs and Virtual Audio Cable lines.
 #[cfg(windows)]
-pub fn detect() -> Option<(String, String)> {
+pub fn detect() -> Vec<(String, String)> {
     use cpal::traits::{DeviceTrait, HostTrait};
-    let cable = |name: &str, prefix: &str| {
-        let n = name.to_ascii_lowercase();
-        n.starts_with(prefix) && n.contains("vb-audio")
-    };
-    let output = crate::audio::devices()
-        .into_iter()
-        .find(|name| cable(name, "cable input"))?;
-    let input = cpal::default_host()
+    let inputs: Vec<String> = cpal::default_host()
         .input_devices()
-        .ok()?
-        .filter_map(|d| d.name().ok())
-        .find(|name| cable(name, "cable output"))?;
-    Some((output, input))
+        .map(|d| d.filter_map(|d| d.name().ok()).collect())
+        .unwrap_or_default();
+    let mut pairs: Vec<(String, String)> = crate::audio::devices()
+        .into_iter()
+        .filter_map(|out| {
+            let paired = out.replacen("Input", "Output", 1);
+            let lower = out.to_ascii_lowercase();
+            let mic = if paired != out {
+                inputs.iter().find(|i| **i == paired)
+            } else if lower.contains("virtual") || lower.contains("cable") {
+                inputs.iter().find(|i| **i == out)
+            } else {
+                None
+            }?;
+            Some((out, mic.clone()))
+        })
+        .collect();
+    pairs.sort_by_key(|p| !p.0.to_ascii_lowercase().starts_with("cable input"));
+    pairs
 }
 
 #[cfg(target_os = "linux")]

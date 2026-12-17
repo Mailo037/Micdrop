@@ -15,15 +15,19 @@ Send a phone microphone to Windows or Linux over a private home network. The des
 
 Open **Devices** on the PC. **Disconnect** ends the current session. **Block** stops a phone from connecting again, also after a restart. **Unblock** lets it back in.
 
-## Updates
+## Voice and sidebar
 
-Open **Updates** to check GitHub for a newer release. **Install and restart** downloads it, checks its SHA-256 against the release and replaces the app. Disconnect the phone first.
+While a phone is connected, open **Voice** on the PC. You can switch the phone's noise suppression, echo cancellation and automatic gain on or off there and set the volume (0-200 %). The sidebar button at the top left folds the sidebar down to icons.
+
+## About and updates
+
+Click the **i** button at the bottom of the sidebar. It shows what Micdrop is and its version. It checks GitHub for a newer release by itself, and a dot appears when one is ready. **Install and restart** downloads it, checks its SHA-256 against the release and replaces the app. Disconnect the phone first. **Downloads** opens the GitHub releases page.
 
 ## Use in Discord, OBS or calls
 
-Micdrop sends your phone to a **Virtual mic** by default. The sidebar shows the exact input name to pick in Discord or a game.
+Under **Phone audio goes into** in the sidebar, pick the microphone the phone should play into. The list shows every virtual mic Micdrop finds (VB-CABLE, VB-CABLE A/B, VoiceMeeter, Virtual Audio Cable) by the name Discord and games show. Pick the same name as your microphone there. Speakers are listed too, but only you hear those. A real microphone cannot be used, because Windows has no way to add sound to it without a driver.
 
-- Windows — install [VB-CABLE](https://vb-audio.com/Cable/) once. Micdrop picks **CABLE Input** by itself. In the other app choose **CABLE Output** as the microphone. Micdrop installs no driver.
+- Windows — install [VB-CABLE](https://vb-audio.com/Cable/) once. Micdrop picks it by itself. In the other app choose **CABLE Output** as the microphone. Micdrop installs no driver.
 - Linux — extract the archive and run ./micdrop-linux-x86_64. With PulseAudio or PipeWire-Pulse and pactl, it creates a **Micdrop** input while running and removes it on exit. The system default is not changed. ./micdrop-virtual.sh still works as a manual fallback.
 
 ## Audio and security

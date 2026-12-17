@@ -32,16 +32,20 @@ impl Access {
     }
     pub fn request(&mut self, id: &str, name: &str) -> &'static str {
         self.prune();
-        if let Some(device) = self.known.get(id) {
+        let label = match name {
+            "iPhone" | "iPad" | "Android" | "Windows" | "Mac" | "Linux" => name,
+            _ => "Browser",
+        };
+        if let Some(device) = self.known.get(id).cloned() {
+            // Older pages sent "Linux" for Android phones. Keep the label current.
+            if device.name != label {
+                let _ = self.set(id.to_string(), device.blocked, Some(label));
+            }
             return if device.blocked { "blocked" } else { "allowed" };
         }
         if self.pending.len() >= 8 {
             return "busy";
         }
-        let label = match name {
-            "iPhone" | "iPad" | "Android" | "Windows" | "Mac" | "Linux" => name,
-            _ => "Browser",
-        };
         self.pending
             .insert(id.to_string(), (label.into(), Instant::now()));
         "pending"
@@ -53,12 +57,11 @@ impl Access {
         self.prune();
         self.pending.contains_key(id)
     }
-    fn set(&mut self, id: String, blocked: bool) -> Result<(), String> {
+    fn set(&mut self, id: String, blocked: bool, label: Option<&str>) -> Result<(), String> {
         self.prune();
-        let name = self
-            .known
-            .get(&id)
-            .map(|d| d.name.clone())
+        let name = label
+            .map(str::to_owned)
+            .or_else(|| self.known.get(&id).map(|d| d.name.clone()))
             .or_else(|| self.pending.get(&id).map(|(n, _)| n.clone()))
             .ok_or("Request expired.")?;
         let mut next = self.known.clone();
@@ -107,7 +110,7 @@ pub fn permissions(state: tauri::State<Shared>) -> Vec<(String, String, &'static
 #[tauri::command]
 pub fn permit(id: String, blocked: bool, state: tauri::State<Shared>) -> Result<(), String> {
     let mut access = state.access.lock().unwrap();
-    access.set(id.clone(), blocked)?;
+    access.set(id.clone(), blocked, None)?;
     if blocked && state.session.lock().unwrap().peer == id {
         state.generation.send_modify(|g| *g += 1)
     }
@@ -125,13 +128,13 @@ mod tests {
         let id = identity(&"1".repeat(64)).unwrap();
         assert_eq!(a.request(&id, "iPhone"), "pending");
         assert!(!a.allowed(&id));
-        a.set(id.clone(), false).unwrap();
+        a.set(id.clone(), false, None).unwrap();
         assert!(Access::load(path.clone()).unwrap().allowed(&id));
-        a.set(id.clone(), true).unwrap();
+        a.set(id.clone(), true, None).unwrap();
         let mut a = Access::load(path).unwrap();
         assert_eq!(a.request(&id, "iPhone"), "blocked");
         assert_eq!(a.request("other", "iPhone"), "pending");
-        a.set(id.clone(), false).unwrap();
+        a.set(id.clone(), false, None).unwrap();
         assert!(a.allowed(&id));
     }
 }
