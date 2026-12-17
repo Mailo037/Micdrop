@@ -1,0 +1,16 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.log
+*.exe
+micdrop-linux-x86_64
+*.tar.gz
+*.der
+*.cer
+.env*
+
+# Local test screenshots include device names and pairing links
+/docs/*.png
+*.key
+*.pem

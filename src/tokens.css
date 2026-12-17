@@ -1,0 +1,53 @@
+@font-face {
+  font-family: Manrope;
+  src: url("@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2");
+}
+:root {
+  /* colours */
+  --bg: #101211;
+  --side: #141716;
+  --panel: #1a1d1c;
+  --hover: #222625;
+  --line: #2a2f2d;
+  --fg: #eef1ef;
+  --sub: #949e9a;
+  --accent: #b7fa63;
+  --ink: #131611;
+  --tint: #1f2a19;
+  --danger: #ff8a7a;
+  /* spacing */
+  --a: 4px;
+  --b: 8px;
+  --c: 12px;
+  --d: 16px;
+  --e: 24px;
+  --f: 32px;
+  --g: 48px;
+  /* type */
+  --xs: 11.5px;
+  --sm: 12.5px;
+  --md: 14px;
+  --lg: 16px;
+  --xl: 22px;
+  /* shape */
+  --r-sm: 6px;
+  --r: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --round: 50%;
+  /* sizes */
+  --bar: 40px;
+  --sidebar: 184px;
+  --ctl: 32px;
+  /* motion */
+  --fast: 0.15s;
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+  font:
+    500 var(--md)/1.5 Manrope,
+    sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}

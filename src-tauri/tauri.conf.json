@@ -1,0 +1,1 @@
+{"productName":"Micdrop","version":"0.1.0","identifier":"de.micdrop.desktop","build":{"beforeBuildCommand":"npm run build","frontendDist":"../dist"},"app":{"windows":[{"title":"Micdrop","width":740,"height":580,"minWidth":660,"minHeight":540,"decorations":false}]},"bundle":{"active":true,"icon":["icons/icon.ico","icons/icon.png"]}}
