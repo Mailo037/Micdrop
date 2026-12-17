@@ -12,4 +12,4 @@ cleanup() {
 }
 trap cleanup EXIT
 source_id=$(pactl load-module module-remap-source master="$sink.monitor" source_name="${sink}_mic" source_properties=device.description=Micdrop)
-PULSE_SINK="$sink" ./micdrop-linux-x86_64
+MICDROP_VIRTUAL=1 PULSE_SINK="$sink" ./micdrop-linux-x86_64

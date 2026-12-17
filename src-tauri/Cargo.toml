@@ -1,6 +1,6 @@
 [package]
 name="micdrop"
-version="0.1.0"
+version="0.2.0"
 edition="2021"
 [build-dependencies]
 tauri-build="2"
@@ -16,6 +16,16 @@ rand="0.8"
 rcgen="0.13"
 cpal="0.16"
 time="0.3"
+serde_json="1"
+sha2="0.11"
+hex="0.4"
+reqwest={version="0.13",default-features=false,features=["rustls-no-provider","json"]}
+semver="1"
+self-replace="1.5"
+tempfile="3"
+[target.'cfg(target_os = "linux")'.dependencies]
+flate2="1"
+tar="0.4"
 [features]
 default=["custom-protocol"]
 custom-protocol=["tauri/custom-protocol"]

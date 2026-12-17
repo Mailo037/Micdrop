@@ -8,18 +8,138 @@
   import { transmit } from "./send";
   const desktop = isTauri(),
     win = desktop && getCurrentWindow();
-  const token = location.hash.slice(1);
+  import { getVersion } from "@tauri-apps/api/app";
+  let token = "";
+  if (!desktop) {
+    try {
+      token = localStorage.getItem("micdrop.key") || "";
+    } catch {}
+    if (!/^[a-f0-9]{64}$/.test(token)) {
+      token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
+        v.toString(16).padStart(2, "0"),
+      ).join("");
+      try {
+        localStorage.setItem("micdrop.key", token);
+      } catch {}
+    }
+    if (location.hash) history.replaceState(null, "", location.pathname);
+  }
+  let view = "Connection",
+    peers = [],
+    version = "",
+    latest = "",
+    updateState = "",
+    checking = false,
+    installing = false;
+  $: pending = peers.filter((p) => p[2] === "Pending");
+  async function loadPeers() {
+    peers = await invoke("permissions");
+  }
+  async function permit(id, blocked) {
+    try {
+      await invoke("permit", { id, blocked });
+      error = "";
+      await loadPeers();
+    } catch (e) {
+      error = String(e);
+    }
+  }
+  async function check() {
+    checking = true;
+    updateState = "Checking GitHub...";
+    try {
+      latest = await invoke("check_update");
+      updateState = latest ? "Version " + latest + " available" : "Up to date";
+    } catch (e) {
+      latest = "";
+      updateState = String(e);
+    } finally {
+      checking = false;
+    }
+  }
+  async function install() {
+    installing = true;
+    updateState = "Downloading and verifying...";
+    try {
+      await invoke("install_update", { version: latest });
+    } catch (e) {
+      updateState = String(e);
+      installing = false;
+    }
+  }
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const move = (y) => (reduce ? { duration: 120 } : { y, duration: 180 });
   const optionList = [
-    [
-      "noiseSuppression",
-      "Noise suppression",
-      "Filters steady background noise",
-    ],
-    ["echoCancellation", "Echo cancellation", "Removes sound from speakers"],
-    ["autoGainControl", "Automatic gain", "Evens out loud and quiet voices"],
+    ["noiseSuppression", "Noise suppression"],
+    ["echoCancellation", "Echo cancellation"],
+    ["autoGainControl", "Automatic gain"],
   ];
+  let panel = "",
+    inputs = [],
+    busy = false,
+    deviceId = "",
+    route = null;
+  $: virtual = !!route && selected === route[0];
+  $: micName =
+    inputs.find((d) => d.deviceId === deviceId)?.label || "Default microphone";
+  $: count = Object.values(options).filter(Boolean).length;
+  async function listInputs(ask = false) {
+    let temp;
+    try {
+      const media = navigator.mediaDevices;
+      let list = await media.enumerateDevices();
+      if (
+        ask &&
+        !active &&
+        !list.some((d) => d.kind === "audioinput" && d.label)
+      ) {
+        temp = await media.getUserMedia({ audio: true });
+        list = await media.enumerateDevices();
+      }
+      inputs = list.filter(
+        (d) =>
+          d.kind === "audioinput" &&
+          d.deviceId &&
+          d.deviceId !== "default" &&
+          d.deviceId !== "communications",
+      );
+      if (!active && deviceId && !inputs.some((d) => d.deviceId === deviceId))
+        deviceId = "";
+    } catch {
+      if (ask) error = "Allow microphone access to see inputs.";
+    } finally {
+      temp?.getTracks().forEach((t) => t.stop());
+    }
+  }
+  async function openInputs() {
+    panel = panel === "inputs" ? "" : "inputs";
+    if (!panel) return;
+    busy = true;
+    error = "";
+    await listInputs(true);
+    busy = false;
+  }
+  async function apply(next, id = deviceId) {
+    if (busy) return;
+    busy = true;
+    error = "";
+    try {
+      if (active) await sender.update({ ...next, deviceId: id });
+      options = next;
+      deviceId = id;
+      try {
+        localStorage.setItem("micdrop.audio", JSON.stringify(options));
+      } catch {}
+    } catch {
+      error = "Could not switch. Try another input or filter.";
+    } finally {
+      busy = false;
+    }
+  }
+  async function setInput(id) {
+    await apply(options, id);
+    if (!error) panel = "";
+  }
   let options = {
     noiseSuppression: false,
     echoCancellation: false,
@@ -48,13 +168,8 @@
   $: status = live ? "Receiving" : active ? "Paused" : "Waiting for phone";
   function change(next, message = "") {
     phase = next;
+    if (next === "live") listInputs();
     error = message;
-  }
-  function setOption(key) {
-    options = { ...options, [key]: !options[key] };
-    try {
-      localStorage.setItem("micdrop.audio", JSON.stringify(options));
-    } catch {}
   }
   function start() {
     if (active) return sender.toggle();
@@ -63,8 +178,10 @@
       help = true;
       return;
     }
+    panel = "";
     change("starting");
     sender = transmit(token, change, (v) => (peak = Math.max(v, peak)), {
+      deviceId,
       noiseSuppression: options.noiseSuppression,
       echoCancellation: options.echoCancellation,
       autoGainControl: options.autoGainControl,
@@ -86,13 +203,29 @@
     peak = value;
   }
   onMount(() => {
-    if (desktop) refresh();
+    const updated = () => {
+      if (panel === "inputs" && !busy) listInputs();
+    };
+    if (desktop) {
+      getVersion().then((v) => (version = v));
+      loadPeers();
+      check();
+      invoke("virtual_route").then((pair) => {
+        route = pair;
+        selected = pair?.[0] || "";
+      });
+      refresh();
+    } else navigator.mediaDevices?.addEventListener?.("devicechange", updated);
+    const peerTimer = desktop ? setInterval(loadPeers, 650) : 0;
     const timer = setInterval(() => {
       if (desktop) refresh();
       bars = [...bars.slice(1), Math.min(1, Math.sqrt(peak) * 1.5)];
       peak = 0;
     }, 65);
     return () => {
+      if (!desktop)
+        navigator.mediaDevices?.removeEventListener?.("devicechange", updated);
+      clearInterval(peerTimer);
       clearInterval(timer);
       sender?.stop();
     };
@@ -138,6 +271,7 @@
   on:keydown={(e) => {
     if (e.key === "Escape") {
       help = false;
+      panel = "";
       menu = false;
     }
   }}
@@ -177,24 +311,30 @@
   <div class="shell">
     <aside>
       <nav aria-label="Main">
-        <button
-          class="nav current"
-          aria-current="page"
-          on:click={() => (menu = false)}
-        >
-          <Icon name={active ? "wifi" : "qr"} size={16} />Connection
-        </button>
+        {#each [["Connection", "qr"], ["Devices", "pc"], ["Updates", "download"]] as [name, icon]}
+          <button
+            class="nav"
+            class:current={view === name}
+            aria-current={view === name ? "page" : undefined}
+            on:click={() => {
+              view = name;
+              menu = false;
+              error = "";
+            }}
+          >
+            <Icon name={icon} size={16} />{name}
+            {#if name === "Devices" && pending.length}<b>
+                {pending.length}
+              </b>{:else if name === "Updates" && latest}<span class="dot"
+              ></span>{/if}
+          </button>
+        {/each}
         <button class="nav" on:click={openHelp}>
           <Icon name="book" size={16} />Setup guide
         </button>
-        <button class="nav" disabled={!url} on:click={copy}>
-          <Icon name={copied ? "check" : "copy"} size={16} />{copied
-            ? "Copied"
-            : "Copy phone link"}
-        </button>
       </nav>
       <div class="group">
-        <small>Audio output</small>
+        <small>Send to</small>
         <div class="picker">
           <button
             class="output"
@@ -205,25 +345,35 @@
               menu = !menu;
             }}
           >
-            <Icon name="audio" size={16} /><span>
-              {selected || "System default"}
+            <Icon name={virtual ? "mic" : "audio"} size={16} /><span>
+              {virtual ? "Virtual mic" : selected || "System default"}
             </span>
             {#if !active}<Icon name="down" size={14} />{/if}
           </button>
           {#if menu}<div class="menu" transition:fly={move(-4)}>
-              {#each ["", ...devices] as device}
+              {#each [...(route ? [route[0]] : []), "", ...devices.filter((d) => d !== route?.[0])] as device}
                 <button
                   title={device || "System default"}
                   class:chosen={selected === device}
                   on:click={() => choose(device)}
                 >
-                  <span>{device || "System default"}</span>
+                  <span>
+                    {device === route?.[0]
+                      ? "Virtual mic · " + route[1]
+                      : device || "System default"}
+                  </span>
                   {#if selected === device}<Icon name="check" size={14} />{/if}
                 </button>
               {/each}
             </div>{/if}
         </div>
       </div>
+      {#if virtual}<div class="destination">
+          <small>Discord / game input</small><b>{route[1]}</b>
+        </div>
+      {:else if !route}<button class="text" on:click={openHelp}>
+          Virtual mic setup
+        </button>{/if}
       <div class="state" class:on={live}>
         <span class="dot"></span>
         <span>
@@ -235,37 +385,110 @@
       <p class="secure"><Icon name="lock" size={13} /> Local and encrypted</p>
     </aside>
     <main class="receiver">
-      {#if active}
-        <section in:fade={{ duration: 200 }}>
-          <div class="badge"><Icon name="wifi" size={14} /> Connected</div>
-          <h1>{live ? "Microphone live" : "Muted"}</h1>
-          {@render wave(48)}
-          <button class="action" on:click={() => invoke("disconnect")}>
-            Disconnect
+      {#if view === "Devices"}
+        <div class="manage">
+          <h1>Devices</h1>
+          {#each peers as [id, name, state]}
+            <div class="peer">
+              <Icon name="pc" />
+              <div>
+                <b>{name} · {id.slice(0, 6).toUpperCase()}</b><small>
+                  {state}
+                </small>
+              </div>
+              {#if state === "Connected"}<button
+                  on:click={() => invoke("disconnect")}
+                >
+                  Disconnect
+                </button>{/if}
+              {#if state !== "Allowed" && state !== "Connected"}
+                <button class="allow" on:click={() => permit(id, false)}>
+                  {state === "Pending" ? "Allow" : "Unblock"}
+                </button>
+              {/if}
+              {#if state !== "Blocked"}<button
+                  class="block"
+                  on:click={() => permit(id, true)}
+                >
+                  Block
+                </button>{/if}
+            </div>
+          {:else}<p>No devices yet.</p>{/each}
+        </div>
+      {:else if view === "Updates"}
+        <section class="updates">
+          <img src="/icon.png" alt="" width="56" />
+          <h1>Micdrop {version}</h1>
+          <p aria-live="polite">{updateState}</p>
+          {#if latest}
+            <button
+              class="action allow"
+              disabled={active || installing || checking}
+              on:click={install}
+            >
+              {active ? "Disconnect to install" : "Install and restart"}
+            </button>
+          {/if}
+          <button
+            class="text"
+            disabled={checking || installing}
+            on:click={check}
+          >
+            Check for updates
           </button>
         </section>
       {:else}
-        <div class="pair" in:fade={{ duration: 200 }}>
-          <div class="code">
-            {#if qr}<img src={qr} alt="Scan to connect" in:fade />{/if}
-          </div>
-          <div class="steps">
-            <h1>Connect your phone</h1>
-            <p>
-              {url.includes("127.0.0.1")
-                ? "No local network found. Connect your PC and restart Micdrop."
-                : "Join the same Wi-Fi as your PC, then scan the code with your phone camera."}
-            </p>
-            <button class="text" on:click={openHelp}>
-              First time? Set up your certificate
+        {#if pending.length}
+          {@const request = pending[0]}
+          <div class="peer request">
+            <div>
+              <b>
+                {request[1]} · {request[0].slice(0, 6).toUpperCase()}
+              </b><small>Check the phone code</small>
+            </div>
+            <button class="allow" on:click={() => permit(request[0], false)}>
+              Allow
             </button>
-            <button class="copy" on:click={copy}>
-              <Icon name={copied ? "check" : "copy"} size={15} />{copied
-                ? "Link copied"
-                : "Copy link"}
+            <button class="block" on:click={() => permit(request[0], true)}>
+              Block
             </button>
           </div>
-        </div>
+        {/if}
+        {#if active}
+          <section in:fade={{ duration: 200 }}>
+            <div class="badge"><Icon name="wifi" size={14} /> Connected</div>
+            <h1>{live ? "Microphone live" : "Muted"}</h1>
+            {@render wave(48)}
+            <button class="action" on:click={() => invoke("disconnect")}>
+              Disconnect
+            </button>
+          </section>
+        {:else}
+          <div class="pair" in:fade={{ duration: 200 }}>
+            <div class="code">
+              {#if qr}<img src={qr} alt="Scan to connect" in:fade />{/if}
+            </div>
+            <div class="steps">
+              <h1>Connect your phone</h1>
+              <p>
+                {url.includes("127.0.0.1")
+                  ? "No local network found. Connect your PC and restart Micdrop."
+                  : "Same Wi-Fi. Scan to connect."}
+              </p>
+              <small class="address">{url}</small><button
+                class="text"
+                on:click={openHelp}
+              >
+                Certificate setup
+              </button>
+              <button class="copy" on:click={copy}>
+                <Icon name={copied ? "check" : "copy"} size={15} />{copied
+                  ? "Link copied"
+                  : "Copy link"}
+              </button>
+            </div>
+          </div>
+        {/if}
       {/if}
       {#if error}<p class="error" transition:fade={{ duration: 150 }}>
           {error}
@@ -280,6 +503,7 @@
       </div>
       <button
         class="mic"
+        disabled={busy && !active}
         class:live
         aria-label={live
           ? "Mute"
@@ -294,54 +518,85 @@
       </button>
       <h1>
         {live
-          ? "Microphone live"
+          ? "Live"
           : active
             ? "Muted"
             : phase === "starting"
               ? "Connecting…"
               : token
                 ? "Start microphone"
-                : "Connect to your PC"}
+                : "Scan the PC code"}
       </h1>
-      <p aria-live="polite" class:error>
-        {error ||
-          (active
-            ? live
-              ? "Tap the microphone to mute."
-              : "Tap the microphone to unmute."
-            : phase === "starting"
-              ? "Tap to cancel."
-              : token
-                ? "Tap the microphone and allow access to start streaming."
-                : "Scan the QR code in the desktop app.")}
-      </p>
+      {#if error}<p
+          class={phase === "starting" ? "pair-code" : "error"}
+          role="alert"
+        >
+          {error}
+        </p>{/if}
       {@render wave(40)}
-      {#if active}<button
-          class="action"
-          transition:fade={{ duration: 150 }}
-          on:click={() => sender.stop()}
+      <div class="settings">
+        <button
+          class="row inputs"
+          aria-expanded={panel === "inputs"}
+          disabled={busy || phase === "starting"}
+          on:click={openInputs}
         >
+          <Icon name="mic" size={16} /><span>{micName}</span><Icon
+            name="down"
+            size={16}
+          />
+        </button>
+        {#if panel === "inputs"}
+          <div class="choices">
+            {#each [{ deviceId: "", label: "Default microphone" }, ...inputs] as d, i}
+              <button
+                class="row"
+                class:chosen={deviceId === d.deviceId}
+                aria-pressed={deviceId === d.deviceId}
+                disabled={busy}
+                on:click={() => setInput(d.deviceId)}
+              >
+                <span>{d.label || "Microphone " + i}</span>
+                {#if deviceId === d.deviceId}<Icon
+                    name="check"
+                    size={16}
+                  />{/if}
+              </button>
+            {/each}
+            {#if !busy && inputs.length < 2}<small>
+                Only one input available.
+              </small>{/if}
+          </div>
+        {/if}
+        <button
+          class="row filters"
+          aria-expanded={panel === "filters"}
+          on:click={() => (panel = panel === "filters" ? "" : "filters")}
+        >
+          <Icon name="sliders" size={16} /><span>Audio filters</span><small>
+            {count ? count + " on" : "Off"}
+          </small><Icon name="down" size={16} />
+        </button>
+        {#if panel === "filters"}
+          <div class="opts" role="group" aria-label="Audio filters">
+            {#each optionList as [key, label]}
+              <button
+                class="switch"
+                class:on={options[key]}
+                role="switch"
+                aria-checked={options[key]}
+                disabled={busy || phase === "starting"}
+                on:click={() => apply({ ...options, [key]: !options[key] })}
+              >
+                <b>{label}</b><i aria-hidden="true"></i>
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+      {#if active}<button class="action" on:click={() => sender.stop()}>
           Disconnect
-        </button>{:else if token && phase === "idle"}
-        <div
-          class="opts"
-          role="group"
-          aria-label="Audio processing"
-          transition:fade={{ duration: 150 }}
-        >
-          {#each optionList as [key, label, hint]}
-            <button
-              class="switch"
-              class:on={options[key]}
-              role="switch"
-              aria-checked={options[key]}
-              on:click={() => setOption(key)}
-            >
-              <span><b>{label}</b><small>{hint}</small></span>
-              <i aria-hidden="true"></i>
-            </button>
-          {/each}
-        </div>{/if}
+        </button>{/if}
     </section>
     <footer><Icon name="lock" size={13} /> Local and encrypted</footer>
   </main>
@@ -363,7 +618,14 @@
       <button class="x" aria-label="Back" on:click={() => (help = false)}>
         <Icon name="close" size={16} />
       </button>
-      <h2>First-time setup</h2>
+      <h2>Setup</h2>
+      {#if desktop}<p class="info">
+          {route
+            ? "Discord / game input: " + route[1]
+            : navigator.userAgent.includes("Windows")
+              ? "Install VB-CABLE and restart Micdrop."
+              : "Enable PulseAudio or PipeWire-Pulse, pactl and the ALSA pulse plugin. Restart Micdrop."}
+        </p>{/if}
       <ol>
         <li>
           Connect both devices to your home network. Export the certificate on
@@ -375,8 +637,8 @@
           only your own Micdrop certificate.
         </li>
         <li>
-          Scan the QR code, allow microphone access and keep the page open. Use
-          headphones to prevent feedback.
+          Scan the code, allow microphone access and confirm the matching code
+          on your PC. Bookmark the page.
         </li>
       </ol>
       {#if desktop}<button class="action" on:click={exportCert}>

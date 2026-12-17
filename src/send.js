@@ -1,5 +1,7 @@
 export function transmit(token, change, level, options = {}) {
-  let denoiser,
+  let input,
+    node,
+    denoiser,
     socket,
     ctx,
     stream,
@@ -20,42 +22,125 @@ export function transmit(token, change, level, options = {}) {
     wake?.release();
     change("idle", error);
   }
+  function constraints(settings) {
+    return {
+      channelCount: 1,
+      echoCancellation: !!settings.echoCancellation,
+      autoGainControl: !!settings.autoGainControl,
+      noiseSuppression: false,
+      ...(settings.deviceId ? { deviceId: { exact: settings.deviceId } } : {}),
+    };
+  }
+  async function replaceInput(settings) {
+    const next = await navigator.mediaDevices.getUserMedia({
+      audio: constraints(settings),
+    });
+    if (closed) {
+      next.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    const track = next.getAudioTracks()[0];
+    track.enabled = !muted;
+    let source;
+    try {
+      source = ctx.createMediaStreamSource(next);
+    } catch (e) {
+      track.stop();
+      throw e;
+    }
+    input?.disconnect();
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = next;
+    input = source;
+    track.onended = () => {
+      if (stream === next) stop("Microphone disconnected.");
+    };
+  }
+  async function routeAudio(enabled) {
+    if (enabled && !denoiser) {
+      const [wasmBinary] = await Promise.all([
+        fetch("/speex.wasm").then((r) => {
+          if (!r.ok) throw Error();
+          return r.arrayBuffer();
+        }),
+        ctx.audioWorklet.addModule("/speex.js"),
+      ]);
+      if (closed) return;
+      denoiser = new AudioWorkletNode(
+        ctx,
+        "@sapphi-red/web-noise-suppressor/speex",
+        {
+          channelCount: 1,
+          channelCountMode: "explicit",
+          outputChannelCount: [1],
+          processorOptions: { maxChannels: 1, wasmBinary },
+        },
+      );
+      denoiser.onprocessorerror = () =>
+        stop("Noise suppression failed. Turn it off and try again.");
+    }
+    if (closed) return;
+    input.disconnect();
+    denoiser?.disconnect();
+    if (enabled) input.connect(denoiser).connect(node);
+    else input.connect(node);
+  }
+  async function update(next) {
+    if (closed) return;
+    if (next.deviceId !== options.deviceId) {
+      await replaceInput(next);
+    } else if (
+      next.echoCancellation !== options.echoCancellation ||
+      next.autoGainControl !== options.autoGainControl
+    ) {
+      await stream.getAudioTracks()[0].applyConstraints(constraints(next));
+    }
+    if (closed) return;
+    await routeAudio(next.noiseSuppression);
+    options = next;
+  }
   async function start() {
     try {
       if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext)
         return stop("Open the QR link after trusting your PC certificate.");
       ctx = new AudioContext({ latencyHint: "interactive" });
       await ctx.resume();
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: !!options.echoCancellation,
-          autoGainControl: !!options.autoGainControl,
-          noiseSuppression: false,
-        },
-      });
-      if (closed) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      stream.getAudioTracks()[0].onended = () =>
-        stop("Microphone disconnected.");
+      await replaceInput(options);
+      if (closed) return;
       timeout = setTimeout(
         () => stop("PC not responding. Check your Wi-Fi."),
         8000,
       );
       socket = new WebSocket("wss://" + location.host + "/audio");
-      socket.onopen = () => socket.send(token);
-      socket.onclose = () =>
-        stop("Disconnected. Scan the latest QR code to reconnect.");
+      socket.onopen = () => {
+        const name =
+          navigator.userAgent.match(
+            /iPhone|iPad|Android|Windows|Mac|Linux/,
+          )?.[0] || "Browser";
+        socket.send(token + "|" + name);
+      };
+      socket.onclose = () => stop("Disconnected.");
       socket.onmessage = async ({ data }) => {
+        if (data.startsWith("pending:")) {
+          clearTimeout(timeout);
+          change(
+            "starting",
+            "Confirm " + data.slice(8).toUpperCase() + " on your PC",
+          );
+          timeout = setTimeout(() => stop("Approval expired."), 61000);
+          return;
+        }
+        if (data === "denied")
+          return stop("Access denied. Check Devices on your PC.");
+        if (data === "busy")
+          return stop("PC busy. Disconnect the other device.");
         if (data === "output")
           return stop("Choose an available audio output on your PC.");
         try {
           const rate = Number(data);
           await ctx.audioWorklet.addModule("/capture.js");
           if (closed) return;
-          const node = new AudioWorkletNode(ctx, "capture", {
+          node = new AudioWorkletNode(ctx, "capture", {
             processorOptions: { rate },
           });
           node.port.onmessage = ({ data }) => {
@@ -72,31 +157,9 @@ export function transmit(token, change, level, options = {}) {
               peak = Math.max(peak, Math.abs(x));
             level(peak / 32768);
           };
-          let input = ctx.createMediaStreamSource(stream);
-          if (options.noiseSuppression) {
-            const [wasmBinary] = await Promise.all([
-              fetch("/speex.wasm").then((r) => {
-                if (!r.ok) throw Error();
-                return r.arrayBuffer();
-              }),
-              ctx.audioWorklet.addModule("/speex.js"),
-            ]);
-            if (closed) return;
-            denoiser = new AudioWorkletNode(
-              ctx,
-              "@sapphi-red/web-noise-suppressor/speex",
-              {
-                channelCount: 1,
-                channelCountMode: "explicit",
-                outputChannelCount: [1],
-                processorOptions: { maxChannels: 1, wasmBinary },
-              },
-            );
-            denoiser.onprocessorerror = () =>
-              stop("Noise suppression failed. Turn it off and try again.");
-            input = input.connect(denoiser);
-          }
-          input.connect(node).connect(ctx.destination);
+          await routeAudio(options.noiseSuppression);
+          if (closed) return;
+          node.connect(ctx.destination);
           clearTimeout(timeout);
           heartbeat = setInterval(() => {
             if (socket.readyState === 1) socket.send("ping");
@@ -112,13 +175,14 @@ export function transmit(token, change, level, options = {}) {
       stop(
         e.name === "NotAllowedError"
           ? "Allow microphone access in your browser settings."
-          : "No microphone available.",
+          : "Choose an available microphone.",
       );
     }
   }
   start();
   return {
     stop,
+    update,
     toggle() {
       muted = !muted;
       stream.getAudioTracks()[0].enabled = !muted;

@@ -563,3 +563,138 @@ li::marker {
     transition-duration: 0.01s !important;
   }
 }
+.settings {
+  width: 100%;
+  border-radius: var(--r-lg);
+  padding: var(--a);
+  background: var(--panel);
+  text-align: left;
+}
+.row {
+  width: 100%;
+  min-height: 44px;
+  justify-content: start;
+  padding: var(--b) var(--c);
+  font-size: var(--sm);
+  gap: var(--c);
+}
+.row span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.row[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.row[aria-expanded="true"] svg:first-child,
+.destination b {
+  color: var(--accent);
+}
+.filters {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.choices {
+  max-height: 160px;
+  overflow: auto;
+}
+.choices small {
+  padding: 0 var(--c) var(--b);
+}
+.choices .row,
+.opts .switch {
+  min-height: 44px;
+  background: var(--side);
+  margin-bottom: var(--a);
+}
+.phone .action {
+  margin-top: var(--d);
+}
+.phone section {
+  min-width: 0;
+  padding: var(--d) 0;
+}
+.destination {
+  padding: 0 var(--b);
+  font-size: var(--xs);
+  overflow-wrap: anywhere;
+}
+.destination small {
+  margin-bottom: var(--a);
+}
+@media (max-height: 740px) {
+  .phone section {
+    justify-content: flex-start;
+  }
+  .phone .wave {
+    height: 28px;
+  }
+  .phone .mic {
+    width: 80px;
+    margin: var(--f) auto;
+  }
+}
+.nav b,
+.nav .dot {
+  margin-left: auto;
+  color: var(--accent);
+}
+.nav .dot {
+  background: var(--accent);
+}
+.manage {
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--c);
+}
+.manage h1 {
+  margin-bottom: var(--b);
+}
+.peer {
+  display: flex;
+  align-items: center;
+  gap: var(--b);
+  font-size: var(--sm);
+  background: var(--panel);
+  padding: var(--c);
+  border-radius: var(--r-lg);
+}
+.peer div {
+  flex: 1;
+}
+.peer b {
+  font-variant-numeric: tabular-nums;
+}
+.peer button {
+  font-size: var(--sm);
+}
+.peer .allow,
+.action.allow {
+  background: var(--accent);
+  color: var(--ink);
+}
+.peer .allow:hover:enabled,
+.action.allow:hover:enabled {
+  color: var(--accent);
+  background: var(--tint);
+}
+.block {
+  color: var(--danger);
+}
+.request {
+  margin-bottom: var(--e);
+}
+.updates {
+  gap: var(--c);
+}
+.address {
+  margin-top: var(--b);
+}
+.phone .pair-code {
+  color: var(--accent);
+  font-weight: 700;
+}
