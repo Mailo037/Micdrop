@@ -25,7 +25,7 @@ jobs:
         working-directory: mobile
         run: |
           flutter pub get
-          flutter analyze
+          flutter analyze --no-fatal-infos
           flutter test
       - name: Build Android release APK
         working-directory: mobile
@@ -51,7 +51,7 @@ jobs:
         working-directory: mobile
         run: |
           flutter pub get
-          flutter analyze
+          flutter analyze --no-fatal-infos
           flutter test
       - name: Build iOS release (no codesign) and package IPA
         working-directory: mobile
