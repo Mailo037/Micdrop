@@ -4,6 +4,8 @@ src-tauri/target/
 src-tauri/gen/
 *.log
 *.exe
+*.apk
+*.ipa
 micdrop-linux-x86_64
 *.tar.gz
 *.der

@@ -36,6 +36,20 @@ Mono PCM16 travels in approximately 10 ms chunks over a TLS WebSocket. The recei
 
 The server binds to one private IPv4 address, normally port 8443, with a fallback port if occupied. Check the QR address if a VPN or virtual network interferes. Each browser makes its own random 256-bit key and stores only that in local storage. The PC keeps a hash of each key and your allow or block choice. The server only accepts WebSockets from its own page and one sender at a time. The CA signing key is discarded after issuing the server certificate. The leaf key remains in local app data. Do not expose the port to the internet.
 
+## Mobile apps (Android & iOS)
+
+Native Android (`.apk`) and iOS (`.ipa`) companion apps live in `mobile/`. Compared to the browser page, the native apps do not require installing a root CA certificate (they pin the PC's TLS certificate on first connection) and keep streaming while the screen is locked or in the background.
+
+- **Android** — install `Micdrop.apk` (enable "Install unknown apps" if prompted), scan the QR code shown on your PC, and approve the pairing code on the PC.
+- **iOS** — sideload `Micdrop.ipa` using AltStore, SideStore, Sideloadly, or TrollStore (or build & sign directly with Xcode from `mobile/ios`), scan the QR code on your PC, and approve the pairing code.
+
+### Building mobile apps
+
+From `mobile/`:
+
+- Android APK: `flutter build apk --release`
+- iOS IPA (requires macOS / Xcode, or use the GitHub Actions workflow `.github/workflows/build-mobile.yml`): `flutter build ios --release --no-codesign`
+
 ## Build from source
 
 Use Node 22.12+ or 24, stable Rust and the Tauri 2 system prerequisites. Windows needs MSVC Build Tools and WebView2. Linux needs WebKitGTK 4.1, GTK 3 and ALSA development packages. The included Linux binary targets x86-64 and requires compatible system libraries.
